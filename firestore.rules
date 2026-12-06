@@ -1,0 +1,121 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() && (request.auth.token.email == 'admin@ortunetour.app'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+    function userRef(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function notBanned() { return get(userRef(request.auth.uid)).data.banned == false; }
+
+    match /admincheck/{doc} {
+      allow read: if isAdmin();
+    }
+
+    match /meta/{doc} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /news/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /refs/{code} {
+      allow get: if true;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid;
+    }
+
+    match /users/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['id','name','ign','uid','phone','bal','banned','tx','ref','refBy','photo','lastJoin','lastWd'])
+        && request.resource.data.id == uid
+        && request.resource.data.bal == 0
+        && request.resource.data.banned == false
+        && request.resource.data.tx.size() == 0
+        && (request.resource.data.refBy == null
+            || (request.resource.data.refBy != uid && exists(userRef(request.resource.data.refBy))));
+      allow update: if isAdmin() || (signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ign','uid','photo','bal','tx','lastJoin','lastWd'])
+        && request.resource.data.bal <= resource.data.bal
+        && request.resource.data.bal >= 0
+        && request.resource.data.tx.size() <= 50);
+      allow delete: if isAdmin();
+    }
+
+    match /matches/{mid} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['joined','pl'])
+        && resource.data.status == 'upcoming'
+        && resource.data.joined.size() < resource.data.slots
+        && request.resource.data.joined.size() == resource.data.joined.size() + 1
+        && request.resource.data.pl.size() == resource.data.pl.size() + 1
+        && request.resource.data.joined.hasAll(resource.data.joined)
+        && request.resource.data.pl.hasAll(resource.data.pl)
+        && request.resource.data.joined[resource.data.joined.size()].uid == request.auth.uid
+        && request.resource.data.pl[resource.data.pl.size()] == request.auth.uid
+        && !(request.auth.uid in resource.data.pl)
+        && getAfter(userRef(request.auth.uid)).data.lastJoin == mid
+        && getAfter(userRef(request.auth.uid)).data.bal <= get(userRef(request.auth.uid)).data.bal - resource.data.fee
+        && notBanned());
+    }
+
+    match /rooms/{mid} {
+      allow read: if isAdmin() || (signedIn()
+        && get(/databases/$(database)/documents/matches/$(mid)).data.pl.hasAny([request.auth.uid]));
+      allow write: if isAdmin();
+    }
+
+    match /dep/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn() && notBanned()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.id == id
+        && request.resource.data.amt is number
+        && request.resource.data.amt >= 10
+        && request.resource.data.amt <= 100000;
+      allow update, delete: if isAdmin();
+    }
+
+    match /wd/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn() && notBanned()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.id == id
+        && request.resource.data.amt is number
+        && request.resource.data.amt > 0
+        && getAfter(userRef(request.auth.uid)).data.lastWd == id
+        && getAfter(userRef(request.auth.uid)).data.bal <= get(userRef(request.auth.uid)).data.bal - request.resource.data.amt;
+      allow update, delete: if isAdmin();
+    }
+
+    match /proofs/{pid} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create, update: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && pid == request.resource.data.mid + '_' + request.auth.uid
+        && request.resource.data.img.size() < 600000
+        && get(/databases/$(database)/documents/matches/$(request.resource.data.mid)).data.pl.hasAny([request.auth.uid]);
+      allow delete: if isAdmin();
+    }
+
+    match /board/{uid} {
+      allow read: if true;
+      allow create: if isAdmin() || (signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['ign','photo','played']));
+      allow update: if isAdmin() || (signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ign','photo','played']));
+      allow delete: if isAdmin();
+    }
+  }
+}
